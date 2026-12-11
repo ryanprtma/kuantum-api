@@ -16,3 +16,9 @@ export async function getResults(req: Request, res: Response): Promise<void> {
   const payload = await sessionResultsService.getSessionResults(req.params.sessionId);
   res.json(payload);
 }
+
+export async function sendInvite(req: Request, res: Response): Promise<void> {
+  const reminder = req.body?.reminder === true;
+  const result = await sessionService.sendInvitationEmail(req.params.sessionId, { reminder });
+  res.status(result.sent ? 200 : 502).json(result);
+}

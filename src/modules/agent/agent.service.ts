@@ -2,12 +2,12 @@ import * as sessionRepo from '../session/session.repository.js';
 import * as accessCodeRepo from '../access-code/access-code.repository.js';
 import * as jobApplicantRepo from '../job-applicant/job-applicant.repository.js';
 import * as transcriptionRepo from './transcription.repository.js';
+import { getSessionUrlsForExistingSession } from '../session/session.service.js';
 import { analyzeTranscriptStub } from './analysis.service.js';
 import { AppError } from '../../shared/errors.js';
 import {
   INTERVIEW_REDIRECT_BASE_URL,
   EXTERNAL_INTERVIEW_REDIRECT_URL_TEMPLATE,
-  EXTERNAL_INTERVIEW_INTERNAL_TOKEN,
   EXTERNAL_TRANSCRIPTION_URL_TEMPLATE,
   EXTERNAL_TRANSCRIPTION_API_KEY,
   externalTranscriptionHeaders,
@@ -378,16 +378,10 @@ export async function getInterviewRedirectUrlForSession(rawSessionId: string | u
     return `${INTERVIEW_REDIRECT_BASE_URL}/interview/${sessionId}`;
   }
 
-  const internalToken = EXTERNAL_INTERVIEW_INTERNAL_TOKEN || '';
-  const url = EXTERNAL_INTERVIEW_REDIRECT_URL_TEMPLATE.replace(
-    /\{sessionId\}/g,
-    encodeURIComponent(sessionId)
-  ).replace(
-    /\{internalToken\}/g,
-    encodeURIComponent(internalToken)
-  );
-
-  return url;
+  // Pakai builder yang sama dengan pembuatan sesi, supaya {accessCode} terisi kode akses
+  // (bukan dibiarkan mentah) dan halaman interview bisa memvalidasinya.
+  const urls = await getSessionUrlsForExistingSession(sessionId);
+  return urls.externalInterviewUrl ?? urls.interviewUrl;
 }
 
 export async function getTranscriptionsForDisplay(rawToken: string | undefined) {

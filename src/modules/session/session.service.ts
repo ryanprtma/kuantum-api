@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto';
 import * as sessionRepo from './session.repository.js';
 import * as accessCodeService from '../access-code/access-code.service.js';
 import { AppError } from '../../shared/errors.js';
+import { sendEmail, type EmailResult } from '../email/email.service.js';
+import { interviewInvitationEmail } from '../email/templates.js';
 import {
   INTERVIEW_REDIRECT_BASE_URL,
   EXTERNAL_INTERVIEW_REDIRECT_URL_TEMPLATE,
@@ -65,6 +67,47 @@ function buildExternalInterviewUrl(template: string, accessCodeId: string): stri
   return `${normalizedBase}${separator}accesCode=${codeId}${hashFragment ? `#${hashFragment}` : ''}`;
 }
 
+const PERSONA_GUIDES: Record<string, string> = {
+  'Technical Advisor':
+    'PERSONA: Anda adalah Technical Advisor senior. Fokus menggali kedalaman teknis: arsitektur, trade-off, debugging, dan kualitas kerja. Minta contoh konkret dari proyek nyata (angka, skala, tools). Jika jawaban terlalu umum, minta kandidat menjelaskan langkah demi langkah.',
+  'Peer Engineer':
+    'PERSONA: Anda adalah calon rekan satu tim. Gaya santai tapi tetap profesional (gunakan "Anda"). Fokus pada kolaborasi sehari-hari: review pekerjaan, kerja berpasangan, menangani perbedaan pendapat, dan cara belajar hal baru.',
+  'Product Leader':
+    'PERSONA: Anda adalah Product Leader. Fokus pada dampak bisnis, prioritisasi, komunikasi dengan stakeholder, dan keputusan berbasis data. Untuk posisi non-teknis, jangan bertanya detail teknis pemrograman.',
+};
+
+/**
+ * Instruksi default (Bahasa Indonesia) bila recruiter tidak menulis instruksi sendiri.
+ * Persona, durasi, probing, dan fokus dari form ikut masuk, karena agent hanya membaca
+ * `agent_instruction` + daftar pertanyaan.
+ */
+export function buildDefaultInstruction(p: {
+  title: string;
+  companyName: string;
+  persona: string;
+  minutes: number;
+  probing: boolean;
+  focus: string[];
+}): string {
+  const persona =
+    PERSONA_GUIDES[p.persona] ?? `PERSONA: Anda adalah interviewer dengan gaya "${p.persona}".`;
+  return [
+    `Anda adalah AI interviewer profesional untuk posisi ${p.title} di ${p.companyName}.`,
+    persona,
+    `DURASI: Target wawancara ${p.minutes} menit. Sekitar 3 menit sebelum waktu habis, beri kesempatan kandidat bertanya lalu tutup wawancara.`,
+    `PROBING: ${
+      p.probing
+        ? 'Ajukan maksimal 2 pertanyaan lanjutan per topik bila jawaban kurang spesifik.'
+        : 'Jangan ajukan pertanyaan lanjutan kecuali jawaban tidak relevan.'
+    }`,
+    p.focus.length > 0 ? `FOKUS KOMPETENSI: ${p.focus.join(', ')}` : '',
+    'BAHASA: Selalu Bahasa Indonesia.',
+    'LARANGAN: Jangan menyebut range gaji perusahaan, jangan menjanjikan hasil seleksi, jangan menanyakan agama, suku, status pernikahan, atau rencana memiliki anak.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export async function createSession(body: Record<string, unknown>) {
   const {
     jobApplicantId,
@@ -91,11 +134,6 @@ export async function createSession(body: Record<string, unknown>) {
 
   const title = asStr(job.title) ?? '';
   const companyName = asStr(job.company_name) ?? '';
-
-  const resolvedInstruction =
-    typeof agentInstruction === 'string' && agentInstruction.trim()
-      ? agentInstruction.trim()
-      : `You are a professional AI interviewer for ${title} at ${companyName}. Be concise, fair, and probe based on answers.`;
 
   const dq = job.default_questions;
   const defaultQs =
@@ -126,6 +164,18 @@ export async function createSession(body: Record<string, unknown>) {
       ? dynamicProbing
       : asBool(job.default_dynamic_probing) ?? true;
 
+  const resolvedInstruction =
+    typeof agentInstruction === 'string' && agentInstruction.trim()
+      ? agentInstruction.trim()
+      : buildDefaultInstruction({
+          title,
+          companyName,
+          persona: resolvedPersona,
+          minutes: resolvedLength,
+          probing: resolvedProbing,
+          focus: resolvedFocus.length > 0 ? resolvedFocus : asStrArr(job.requirements),
+        });
+
   const candidateId = randomUUID();
   const interviewId = randomUUID();
   const token = randomUUID();
@@ -152,7 +202,51 @@ export async function createSession(body: Record<string, unknown>) {
     externalInterviewUrl = buildExternalInterviewUrl(EXTERNAL_INTERVIEW_REDIRECT_URL_TEMPLATE, accessCode.id);
   }
 
-  return { ...session, interviewUrl, externalInterviewUrl, accessCode };
+  const invitationEmail =
+    body.sendEmail === false ? null : await sendInvitationEmailSafe(s.id, { reminder: false });
+
+  return { ...session, interviewUrl, externalInterviewUrl, accessCode, invitationEmail };
+}
+
+/** Kirim (ulang) email undangan interview ke kandidat sesi ini. */
+export async function sendInvitationEmail(
+  sessionId: string,
+  opts: { reminder?: boolean } = {},
+): Promise<EmailResult & { to: string; accessCode: string; interviewUrl: string | null }> {
+  const ctx = await sessionRepo.findInviteContextBySessionId(sessionId);
+  if (!ctx) {
+    throw new AppError('Session not found', 404);
+  }
+  const to = String(ctx.candidate_email ?? '').trim();
+  if (!to) {
+    throw new AppError('Kandidat tidak punya email', 400);
+  }
+  const urls = await getSessionUrlsForExistingSession(sessionId);
+  const interviewUrl = urls.externalInterviewUrl ?? urls.interviewUrl;
+  const expires = ctx.expires_at ? new Date(String(ctx.expires_at)) : null;
+  const mail = interviewInvitationEmail({
+    candidateName: String(ctx.candidate_name ?? ''),
+    jobTitle: String(ctx.job_title ?? ''),
+    companyName: String(ctx.company_name ?? ''),
+    interviewUrl,
+    accessCode: urls.accessCode.id,
+    expiresAt: expires && !Number.isNaN(expires.getTime()) ? expires : null,
+    lengthMinutes: Number(ctx.interview_length_minutes) || 30,
+    reminder: opts.reminder,
+  });
+  const result = await sendEmail({
+    to: { email: to, name: ctx.candidate_name ? String(ctx.candidate_name) : null },
+    ...mail,
+  });
+  return { ...result, to, accessCode: urls.accessCode.id, interviewUrl };
+}
+
+async function sendInvitationEmailSafe(sessionId: string, opts: { reminder?: boolean }) {
+  try {
+    return await sendInvitationEmail(sessionId, opts);
+  } catch (err) {
+    return { sent: false, provider: 'log' as const, error: (err as Error).message };
+  }
 }
 
 export async function getSessionUrlsForExistingSession(sessionId: string) {

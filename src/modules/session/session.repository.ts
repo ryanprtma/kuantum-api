@@ -15,6 +15,25 @@ export async function findJobApplicantContext(jobApplicantId: string): Promise<R
   return (rows[0] as Record<string, unknown>) ?? null;
 }
 
+/** Data untuk email undangan: kandidat, lowongan, perusahaan, masa berlaku. */
+export async function findInviteContextBySessionId(sessionId: string): Promise<Record<string, unknown> | null> {
+  const { rows } = await query(
+    `SELECT s.id::text AS session_id, s.status, s.interview_length_minutes,
+            COALESCE(ac.expires_at, s.expires_at) AS expires_at,
+            u.name AS candidate_name, u.email AS candidate_email,
+            j.title AS job_title, c.name AS company_name
+     FROM interview_sessions s
+     JOIN job_applicants a ON a.id = s.job_applicant_id
+     JOIN users u ON u.id = a.user_id
+     JOIN jobs j ON j.id = a.job_id
+     JOIN companies c ON c.id = j.company_id
+     LEFT JOIN access_codes ac ON ac.session_id = s.id
+     WHERE s.id = $1::uuid`,
+    [sessionId]
+  );
+  return (rows[0] as Record<string, unknown>) ?? null;
+}
+
 export async function findSessionIdByJobApplicantId(jobApplicantId: string): Promise<string | null> {
   const { rows } = await query<{ id: string }>(
     `SELECT id::text AS id FROM interview_sessions WHERE job_applicant_id = $1::uuid`,

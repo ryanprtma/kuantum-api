@@ -47,6 +47,24 @@ export const HR_AI_ANALYZER_BASE_URL = stripTrailingSlash(
   (process.env.HR_AI_ANALYZER_BASE_URL || 'https://hrisaianalyzer-production.up.railway.app').trim(),
 );
 
+/**
+ * Email keluar (undangan interview).
+ * Railway Free/Hobby memblokir SMTP, jadi pengiriman lewat HTTP API.
+ * Provider dipilih otomatis: Brevo bila BREVO_API_KEY ada, lalu Resend bila RESEND_API_KEY ada,
+ * selain itu email hanya dicatat ke log (tidak terkirim). Paksa lewat EMAIL_PROVIDER=brevo|resend|log.
+ */
+export const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
+export const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
+export const EMAIL_PROVIDER = ((process.env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
+  (BREVO_API_KEY ? 'brevo' : RESEND_API_KEY ? 'resend' : 'log')) as 'brevo' | 'resend' | 'log';
+export const EMAIL_FROM_ADDRESS = (process.env.EMAIL_FROM_ADDRESS || '').trim();
+export const EMAIL_FROM_NAME = (process.env.EMAIL_FROM_NAME || 'Kuantum AI').trim();
+
+/** Akun demo yang datanya dibuat ulang otomatis (tanggal undangan relatif terhadap hari ini). */
+export const DEMO_RECRUITER_EMAIL = 'kuantum-hr-demo@yopmail.com';
+export const DEMO_CANDIDATE_EMAIL = 'kuantum-candidate-demo@yopmail.com';
+export const DEMO_DATA_ENABLED = (process.env.DEMO_DATA_ENABLED || 'true').trim().toLowerCase() !== 'false';
+
 export function externalTranscriptionHeaders(): Record<string, string> {
   const raw = process.env.EXTERNAL_TRANSCRIPTION_HEADERS_JSON;
   if (!raw) return {};

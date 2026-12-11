@@ -78,13 +78,14 @@ export async function listByUser(userId: string) {
     `SELECT a.id::text AS id, a.job_id::text AS job_id, a.user_id::text AS user_id, a.created_at::text AS created_at,
             j.title AS job_title, j.department, j.employment_type,
             c.name AS company_name,
-            s.status, s.id::text AS session_id, s.expires_at::text AS expires_at
+            s.status, s.id::text AS session_id, s.expires_at::text AS expires_at,
+            s.created_at::text AS invited_at
      FROM job_applicants a
      JOIN jobs j ON j.id = a.job_id
      JOIN companies c ON c.id = j.company_id
      LEFT JOIN interview_sessions s ON s.job_applicant_id = a.id
      WHERE a.user_id = $1::uuid
-     ORDER BY a.created_at DESC`,
+     ORDER BY COALESCE(s.created_at, a.created_at) DESC`,
     [userId],
   );
   return rows as Record<string, unknown>[];

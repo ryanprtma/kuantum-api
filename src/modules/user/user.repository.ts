@@ -30,7 +30,7 @@ export async function upsertByEmail(params: { email: string; name?: string }): P
   const { rows } = await query<UserRow>(
     `INSERT INTO users (email, name)
      VALUES ($1, $2)
-     ON CONFLICT (email) DO UPDATE SET name = COALESCE(EXCLUDED.name, users.name)
+     ON CONFLICT (email) DO UPDATE SET name = COALESCE(users.name, EXCLUDED.name)
      RETURNING id, email, name, role, industry_preference, created_at`,
     [params.email.toLowerCase().trim(), params.name?.trim() || null]
   );

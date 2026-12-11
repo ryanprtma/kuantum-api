@@ -81,6 +81,7 @@ export async function listMine(userId: string | null | undefined) {
     status: r.session_id ? (r.status || 'invited') : 'applied',
     expiresAt: r.expires_at,
     createdAt: r.created_at,
+    invitedAt: r.invited_at ?? null,
   }));
 }
 
